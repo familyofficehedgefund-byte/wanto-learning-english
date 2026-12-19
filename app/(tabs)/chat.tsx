@@ -103,14 +103,14 @@ export default function ChatScreen() {
     loadingRef.current = true;
     setLoading(true);
     setStatus("");
-    void writeJson(CHAT_STORAGE_KEY, nextItems.filter((item) => item.id !== "hello").slice(-24));
+    void writeJson(CHAT_STORAGE_KEY, nextItems.filter((item) => item.id !== "hello").slice(-24)).catch(() => undefined);
 
     try {
       const reply = await askTutor(apiKey, model, history, message);
       const assistantItem: ChatItem = { id: `${Date.now()}-a`, role: "assistant", content: reply };
       const complete = [...nextItems, assistantItem];
       setItems(complete);
-      await writeJson(CHAT_STORAGE_KEY, complete.filter((item) => item.id !== "hello").slice(-24));
+      void writeJson(CHAT_STORAGE_KEY, complete.filter((item) => item.id !== "hello").slice(-24)).catch(() => undefined);
       if (fromVoice && callActiveRef.current) speakReply(reply, true);
       else if (voiceReplies && !fromVoice) speakReply(reply, false);
     } catch (error) {
