@@ -14,7 +14,7 @@ Aplikasi latihan percakapan bahasa Inggris untuk penutur Indonesia. Frontend mem
 
 **Elemen khas:** avatar tutor anime dengan halo cyan, pill status mikrofon/koneksi, serta kartu koreksi yang memisahkan kalimat asli dan versi yang lebih natural.
 
-**Interaksi dan gerak:** tombol memberi umpan balik langsung, status memuat/gagal ditampilkan, transkrip suara dapat ditinjau sebelum dikirim, dan penghapusan key dapat dibatalkan. Halo suara bergerak ringan hanya saat mendengarkan.
+**Interaksi dan gerak:** Tutor dibuka dalam panggilan suara voice-only; avatar dan waveform menandai mendengar, berpikir, dan berbicara tanpa subtitle atau balon transkrip. Ucapan final dikirim otomatis, jawaban dibacakan, lalu mikrofon siap untuk giliran berikutnya. Tombol ikon membuka mode teks sebagai pilihan terpisah dengan transkrip dan status yang terbaca.
 
 **Tipografi:** sans sistem perangkat; judul tegas, label ringkas, dan body 14–16 px dengan kontras terbaca.
 
@@ -25,7 +25,7 @@ Aplikasi latihan percakapan bahasa Inggris untuk penutur Indonesia. Frontend mem
 - `lib/openrouter.ts`: permintaan chat OpenRouter, prompt tutor, parsing respons, serta error aman.
 - `lib/local-store.ts`: key disimpan dengan SecureStore pada Android/iOS dan localStorage hanya untuk Web Preview; model, riwayat singkat, dan streak di AsyncStorage.
 - `shared/lessons.ts` dan `server/lessons.ts`: konten latihan statis bersama yang disediakan lewat tRPC tanpa menulis ke database.
-- Pengenalan suara memakai Expo Speech Recognition (`en-US`) dan transkrip dapat diedit sebelum dikirim; jawaban tutor dapat dibacakan dengan Expo Speech.
+- Pengenalan suara memakai Expo Speech Recognition (`en-US`). Dalam voice-only, hasil final masuk ke konteks percakapan lokal tanpa dirender; jawaban dibacakan dengan Expo Speech lalu pengenalan suara diaktifkan lagi selama panggilan berjalan. Mode teks terpisah menampilkan riwayat dan tetap mendukung pengeditan transkrip sebelum dikirim.
 - Model default `openrouter/free`, dapat diubah dengan model ID lain di Setelan.
 
 ## Privasi
