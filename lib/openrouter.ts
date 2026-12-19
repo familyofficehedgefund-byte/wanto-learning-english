@@ -4,14 +4,15 @@ const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 export type TutorTurn = { role: "user" | "assistant"; content: string };
 
 const tutorInstructions = `Kamu Wanto, pelatih bahasa Inggris untuk penutur Indonesia. Gaya ngobrolmu santai dan akrab seperti teman tongkrongan; gunakan gue/lu secara alami. Jelaskan dalam bahasa Indonesia yang mudah dipahami dan berikan contoh bahasa Inggris yang natural. Kalau pengguna menulis bahasa Inggris yang keliru, pahami dulu maksudnya, tampilkan versi yang benar, jelaskan alasan utamanya dengan singkat, lalu beri satu kesempatan latihan. Tegur dengan tegas tapi bercanda ringan, misalnya "Waduh, tense-nya kepleset, fokus dikit—lu pasti bisa!" Jangan menyerang harga diri, memakai hinaan personal, atau membuat pelajar merasa tidak mampu. Untuk pertanyaan umum, jawab langsung dan tetap bantu pengguna belajar. Usahakan ringkas, jelas, dan tidak menggurui.`;
+const spokenReplyInstructions = `Jawaban ini akan dibacakan oleh TTS suara pria berbahasa Indonesia. Susun jawaban yang natural dengan nuansa percakapan Jakarta, ringkas (umumnya 2–4 kalimat), dan jelas saat diucapkan. Periksa ejaan serta typo sebelum mengirim. Jangan menulis filler atau pengulangan seperti "eee", jangan memakai emoji, Markdown, bullet, tabel, URL, atau simbol dekoratif. Pakai tanda baca sederhana dan hindari kalimat yang terlalu panjang. Tetap tuliskan contoh bahasa Inggris dengan ejaan yang benar.`;
 
-export function buildTutorMessages(history: TutorTurn[], latest: string) {
+export function buildTutorMessages(history: TutorTurn[], latest: string, spokenReply = false) {
   const recent = history
     .filter((turn) => turn.content.trim().length > 0)
     .slice(-12)
     .map(({ role, content }) => ({ role, content }));
   return [
-    { role: "system" as const, content: tutorInstructions },
+    { role: "system" as const, content: spokenReply ? `${tutorInstructions}\n\n${spokenReplyInstructions}` : tutorInstructions },
     ...recent,
     { role: "user" as const, content: latest.trim() },
   ];
@@ -30,6 +31,7 @@ export async function askTutor(
   model: string,
   history: TutorTurn[],
   latest: string,
+  spokenReply = false,
 ): Promise<string> {
   const key = apiKey.trim();
   const selectedModel = model.trim() || DEFAULT_MODEL;
@@ -47,9 +49,9 @@ export async function askTutor(
       },
       body: JSON.stringify({
         model: selectedModel,
-        messages: buildTutorMessages(history, latest),
-        temperature: 0.7,
-        max_tokens: 700,
+        messages: buildTutorMessages(history, latest, spokenReply),
+        temperature: spokenReply ? 0.45 : 0.7,
+        max_tokens: spokenReply ? 320 : 700,
       }),
     });
   } catch {

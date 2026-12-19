@@ -8,6 +8,7 @@ import { AppScreen, AppText, Eyebrow, Pill, TutorAvatar } from "@/components/wan
 import { common, palette } from "@/lib/design";
 import { CHAT_STORAGE_KEY, loadApiKey, MODEL_STORAGE_KEY, readJson, writeJson } from "@/lib/local-store";
 import { DEFAULT_MODEL, askTutor, type TutorTurn } from "@/lib/openrouter";
+import { cleanForSpeech, selectIndonesianVoice } from "@/lib/speech-voice";
 
 type ChatItem = TutorTurn & { id: string };
 const hello: ChatItem = { id: "hello", role: "assistant", content: "Hai, gue Wanto. Mau latihan kalimat apa hari ini? Ketik aja atau tekan mic buat mulai ngomong." };
@@ -26,11 +27,14 @@ export default function ChatScreen() {
   const [voiceOnly, setVoiceOnly] = useState(true);
   const [callActive, setCallActive] = useState(false);
   const [status, setStatus] = useState("");
+  const [voiceId, setVoiceId] = useState<string | undefined>();
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const voiceOnlyRef = useRef(true);
   const callActiveRef = useRef(false);
   const voiceSentRef = useRef(false);
   const loadingRef = useRef(false);
+  const voiceHistoryRef = useRef<TutorTurn[]>([]);
+  const voiceSessionRef = useRef(0);
   const sendRef = useRef<(text?: string, fromVoice?: boolean) => Promise<void>>(async () => undefined);
 
   useEffect(() => {
@@ -39,6 +43,16 @@ export default function ChatScreen() {
       setModel(savedModel);
       if (history.length) setItems([hello, ...history.slice(-24)]);
     });
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    void Speech.getAvailableVoicesAsync()
+      .then((voices) => {
+        if (mounted) setVoiceId(selectIndonesianVoice(voices));
+      })
+      .catch(() => undefined);
+    return () => { mounted = false; };
   }, []);
 
   const startRecognition = useCallback(() => {
@@ -50,6 +64,8 @@ export default function ChatScreen() {
       setStatus("Fitur suara belum tersedia. Coba gunakan build Android atau mode teks.");
       callActiveRef.current = false;
       setCallActive(false);
+      voiceSessionRef.current += 1;
+      voiceHistoryRef.current = [];
       setVoiceOnly(false);
       voiceOnlyRef.current = false;
     }
@@ -57,19 +73,29 @@ export default function ChatScreen() {
 
   const endVoiceCall = useCallback(() => {
     callActiveRef.current = false;
+    voiceSessionRef.current += 1;
     setCallActive(false);
     setListening(false);
     setSpeaking(false);
+    voiceHistoryRef.current = [];
+    voiceSentRef.current = false;
     ExpoSpeechRecognitionModule.stop();
     void Speech.stop();
   }, []);
 
   const speakReply = useCallback((text: string, listenAgain: boolean) => {
+    const spokenText = cleanForSpeech(text);
+    if (!spokenText) {
+      setSpeaking(false);
+      if (listenAgain && callActiveRef.current) setTimeout(startRecognition, 350);
+      return;
+    }
     setSpeaking(true);
-    Speech.speak(text, {
+    Speech.speak(spokenText, {
       language: "id-ID",
-      rate: 0.92,
-      pitch: 1.03,
+      voice: voiceId,
+      rate: 0.9,
+      pitch: 0.88,
       onDone: () => {
         setSpeaking(false);
         if (listenAgain && callActiveRef.current) setTimeout(startRecognition, 350);
@@ -80,7 +106,7 @@ export default function ChatScreen() {
         if (listenAgain && callActiveRef.current) setTimeout(startRecognition, 350);
       },
     });
-  }, [startRecognition]);
+  }, [startRecognition, voiceId]);
 
   const send = useCallback(async (text = draft, fromVoice = false) => {
     const message = text.trim();
@@ -95,27 +121,39 @@ export default function ChatScreen() {
       return;
     }
 
+    const history: TutorTurn[] = fromVoice
+      ? voiceHistoryRef.current
+      : items.filter((item) => item.id !== "hello").map(({ role, content }): TutorTurn => ({ role, content }));
+    const voiceSession = voiceSessionRef.current;
     const userItem: ChatItem = { id: `${Date.now()}-u`, role: "user", content: message };
-    const history = items.filter((item) => item.id !== "hello").map(({ role, content }) => ({ role, content }));
     const nextItems = [...items, userItem];
-    setItems(nextItems);
-    setDraft("");
+    if (!fromVoice) {
+      setItems(nextItems);
+      setDraft("");
+      void writeJson(CHAT_STORAGE_KEY, nextItems.filter((item) => item.id !== "hello").slice(-24)).catch(() => undefined);
+    }
     loadingRef.current = true;
     setLoading(true);
     setStatus("");
-    void writeJson(CHAT_STORAGE_KEY, nextItems.filter((item) => item.id !== "hello").slice(-24)).catch(() => undefined);
 
     try {
-      const reply = await askTutor(apiKey, model, history, message);
-      const assistantItem: ChatItem = { id: `${Date.now()}-a`, role: "assistant", content: reply };
-      const complete = [...nextItems, assistantItem];
-      setItems(complete);
-      void writeJson(CHAT_STORAGE_KEY, complete.filter((item) => item.id !== "hello").slice(-24)).catch(() => undefined);
-      if (fromVoice && callActiveRef.current) speakReply(reply, true);
-      else if (voiceReplies && !fromVoice) speakReply(reply, false);
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Tutor belum bisa menjawab. Coba lagi.");
+      const reply = await askTutor(apiKey, model, history, message, fromVoice);
       if (fromVoice) {
+        if (callActiveRef.current && voiceSessionRef.current === voiceSession) {
+          voiceHistoryRef.current = [...history, { role: "user" as const, content: message }, { role: "assistant" as const, content: reply }].slice(-12);
+          speakReply(reply, true);
+        }
+      } else {
+        const assistantItem: ChatItem = { id: `${Date.now()}-a`, role: "assistant", content: reply };
+        const complete = [...nextItems, assistantItem];
+        setItems(complete);
+        void writeJson(CHAT_STORAGE_KEY, complete.filter((item) => item.id !== "hello").slice(-24)).catch(() => undefined);
+        if (voiceReplies) speakReply(reply, false);
+      }
+    } catch (error) {
+      const currentVoiceCall = fromVoice && callActiveRef.current && voiceSessionRef.current === voiceSession;
+      if (!fromVoice || currentVoiceCall) setStatus(error instanceof Error ? error.message : "Tutor belum bisa menjawab. Coba lagi.");
+      if (currentVoiceCall) {
         endVoiceCall();
         setVoiceOnly(false);
         voiceOnlyRef.current = false;
@@ -151,7 +189,10 @@ export default function ChatScreen() {
     setListening(false);
     if (voiceOnlyRef.current) {
       callActiveRef.current = false;
+      voiceSessionRef.current += 1;
       setCallActive(false);
+      voiceHistoryRef.current = [];
+      voiceSentRef.current = false;
       setVoiceOnly(false);
       voiceOnlyRef.current = false;
     }
@@ -165,6 +206,10 @@ export default function ChatScreen() {
     }
     setVoiceOnly(true);
     voiceOnlyRef.current = true;
+    voiceSessionRef.current += 1;
+    voiceHistoryRef.current = [];
+    voiceSentRef.current = false;
+    setDraft("");
     setStatus("");
     try {
       const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
@@ -186,6 +231,8 @@ export default function ChatScreen() {
 
   const switchToText = () => {
     if (callActiveRef.current) endVoiceCall();
+    voiceSessionRef.current += 1;
+    voiceHistoryRef.current = [];
     voiceOnlyRef.current = false;
     setVoiceOnly(false);
     setStatus("");
@@ -194,6 +241,8 @@ export default function ChatScreen() {
   const switchToVoice = () => {
     if (listening) ExpoSpeechRecognitionModule.stop();
     void Speech.stop();
+    voiceSessionRef.current += 1;
+    voiceHistoryRef.current = [];
     voiceOnlyRef.current = true;
     setVoiceOnly(true);
     setStatus("");
@@ -240,7 +289,7 @@ export default function ChatScreen() {
               <Pressable onPress={() => router.push("/(tabs)/settings")} style={styles.voiceSettingsButton} accessibilityLabel="Buka pengaturan">
                 <Ionicons name="settings-outline" size={20} color={palette.muted} />
               </Pressable>
-              <View style={styles.voicePrivacy} accessibilityLabel="Percakapan tersimpan di perangkat">
+              <View style={styles.voicePrivacy} accessibilityLabel="Transkrip panggilan tidak disimpan">
                 <Ionicons name="shield-checkmark-outline" size={16} color={palette.subtle} />
               </View>
             </View>
@@ -265,7 +314,7 @@ export default function ChatScreen() {
                   {item.role === "assistant" ? <View style={{ marginTop: 4 }}><TutorAvatar size={31} /></View> : null}
                   <View style={[styles.bubble, item.role === "user" ? styles.userBubble : styles.tutorBubble]}>
                     <AppText style={[styles.messageText, item.role === "user" && { color: palette.bg }]}>{item.content}</AppText>
-                    {item.role === "assistant" && item.id !== "hello" ? <Pressable onPress={() => Speech.speak(item.content, { language: "id-ID", rate: 0.92 })} style={styles.listenAgain}><Ionicons name="volume-medium-outline" size={15} color={palette.mint} /><AppText style={styles.listenText}>Dengerin lagi</AppText></Pressable> : null}
+                    {item.role === "assistant" && item.id !== "hello" ? <Pressable onPress={() => Speech.speak(cleanForSpeech(item.content), { language: "id-ID", voice: voiceId, rate: 0.9, pitch: 0.88 })} style={styles.listenAgain}><Ionicons name="volume-medium-outline" size={15} color={palette.mint} /><AppText style={styles.listenText}>Dengerin lagi</AppText></Pressable> : null}
                   </View>
                 </View>
               ))}
